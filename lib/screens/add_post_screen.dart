@@ -3,11 +3,13 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:latlong2/latlong.dart';
 import '../models/post_model.dart';
 import '../services/post_service.dart';
 import '../services/storage_service.dart';
-import '../services/location_service.dart';
+
 import '../widgets/custom_text_field.dart';
+import 'map_picker_screen.dart';
 
 class AddPostScreen extends StatefulWidget {
   final String type; // 'lost' or 'found'
@@ -26,17 +28,18 @@ class _AddPostScreenState extends State<AddPostScreen> {
   final _socialController = TextEditingController();
   final _locationDescController = TextEditingController();
   final _dateTimeController = TextEditingController();
+  final _verificationQuestionController = TextEditingController();
 
   final _postService = PostService();
   final _imageService = ImageService();
-  final _locationService = LocationService();
+
 
   File? _imageFile;
   double? _latitude;
   double? _longitude;
   DateTime _selectedDateTime = DateTime.now();
   bool _isLoading = false;
-  bool _isFetchingLocation = false;
+  bool _useVerification = false;
 
   @override
   void initState() {
@@ -53,6 +56,7 @@ class _AddPostScreenState extends State<AddPostScreen> {
     _socialController.dispose();
     _locationDescController.dispose();
     _dateTimeController.dispose();
+    _verificationQuestionController.dispose();
     super.dispose();
   }
 
@@ -137,36 +141,24 @@ class _AddPostScreenState extends State<AddPostScreen> {
     });
   }
 
-  /// Get GPS location
-  Future<void> _fetchLocation() async {
-    setState(() => _isFetchingLocation = true);
-    try {
-      final position = await _locationService.getCurrentLocation();
+  /// Open interactive map picker
+  Future<void> _openMapPicker() async {
+    final result = await Navigator.push<LatLng>(
+      context,
+      MaterialPageRoute(
+        builder: (context) => MapPickerScreen(
+          initialLatitude: _latitude,
+          initialLongitude: _longitude,
+        ),
+      ),
+    );
+
+    if (result != null) {
       setState(() {
-        _latitude = position.latitude;
-        _longitude = position.longitude;
+        _latitude = result.latitude;
+        _longitude = result.longitude;
       });
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'Location: ${position.latitude.toStringAsFixed(6)}, ${position.longitude.toStringAsFixed(6)}',
-            ),
-            backgroundColor: Colors.green,
-          ),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to get location: $e'),
-            backgroundColor: Colors.red[700],
-          ),
-        );
-      }
     }
-    if (mounted) setState(() => _isFetchingLocation = false);
   }
 
   /// Submit form
@@ -177,7 +169,18 @@ class _AddPostScreenState extends State<AddPostScreen> {
     if (widget.type == 'found' && _latitude == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Location is required for Found items. Please get GPS location.'),
+          content: Text('Location is required for Found items. Please pick a location on the map.'),
+          backgroundColor: Colors.orange,
+        ),
+      );
+      return;
+    }
+
+    // If using verification, question is required
+    if (_useVerification && _verificationQuestionController.text.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please enter a verification question.'),
           backgroundColor: Colors.orange,
         ),
       );
@@ -212,6 +215,10 @@ class _AddPostScreenState extends State<AddPostScreen> {
             : _socialController.text.trim(),
         type: widget.type,
         userId: uid,
+        useVerification: _useVerification,
+        verificationQuestion: _useVerification
+            ? _verificationQuestionController.text.trim()
+            : null,
       );
 
       await _postService.addPost(post);
@@ -352,52 +359,85 @@ class _AddPostScreenState extends State<AddPostScreen> {
                     ),
                     const SizedBox(height: 14),
 
-                    // GPS location
-                    Row(
-                      children: [
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            onPressed: _isFetchingLocation ? null : _fetchLocation,
-                            icon: _isFetchingLocation
-                                ? const SizedBox(
-                                    width: 18,
-                                    height: 18,
-                                    child: CircularProgressIndicator(strokeWidth: 2),
-                                  )
-                                : const Icon(Icons.my_location),
-                            label: Text(
-                              _latitude != null
-                                  ? 'GPS: ${_latitude!.toStringAsFixed(4)}, ${_longitude!.toStringAsFixed(4)}'
-                                  : 'Get GPS Location${isFound ? ' *' : ''}',
-                            ),
-                          ),
-                        ),
-                        if (_latitude != null) ...[
-                          const SizedBox(width: 8),
-                          IconButton(
-                            icon: const Icon(Icons.clear, color: Colors.red),
-                            onPressed: () {
-                              setState(() {
-                                _latitude = null;
-                                _longitude = null;
-                              });
-                            },
-                          ),
-                        ],
-                      ],
+                    // Map picker button
+                    OutlinedButton.icon(
+                      onPressed: _openMapPicker,
+                      icon: const Icon(Icons.map),
+                      label: Text(
+                        _latitude != null
+                            ? 'Location: ${_latitude!.toStringAsFixed(4)}, ${_longitude!.toStringAsFixed(4)}'
+                            : 'Pick Location on Map${isFound ? ' *' : ''}',
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                      ),
                     ),
-                    if (isFound)
+                    if (_latitude != null)
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton(
+                          onPressed: () {
+                            setState(() {
+                              _latitude = null;
+                              _longitude = null;
+                            });
+                          },
+                          child: const Text('Clear location',
+                              style: TextStyle(color: Colors.red)),
+                        ),
+                      ),
+                    if (isFound && _latitude == null)
                       Padding(
                         padding: const EdgeInsets.only(top: 4),
                         child: Text(
-                          '* GPS location is required for Found items',
+                          '* Location is required for Found items',
                           style: TextStyle(
                             color: Colors.orange[700],
                             fontSize: 12,
                           ),
                         ),
                       ),
-                    const SizedBox(height: 28),
+                    const SizedBox(height: 18),
+
+                    // === Verification Toggle ===
+                    const Divider(),
+                    SwitchListTile(
+                      title: const Text('Use Contact Verification'),
+                      subtitle: const Text(
+                        'Protect your contact. Others must answer a question before seeing it.',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                      value: _useVerification,
+                      onChanged: (val) =>
+                          setState(() => _useVerification = val),
+                      contentPadding: EdgeInsets.zero,
+                    ),
+                    if (_useVerification) ...[
+                      const SizedBox(height: 8),
+                      CustomTextField(
+                        controller: _verificationQuestionController,
+                        label: 'Verification Question *',
+                        prefixIcon: Icons.help_outline,
+                        hint: 'e.g. What name is on the ID card in the wallet?',
+                        maxLines: 2,
+                        validator: (v) {
+                          if (_useVerification &&
+                              (v == null || v.trim().isEmpty)) {
+                            return 'Verification question is required';
+                          }
+                          return null;
+                        },
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Your contact info will be hidden until the viewer answers correctly and you approve.',
+                        style: TextStyle(
+                          color: Colors.grey[600],
+                          fontSize: 11,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 24),
 
                     // Submit button
                     SizedBox(

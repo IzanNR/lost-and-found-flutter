@@ -3,10 +3,15 @@ import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:intl/intl.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart';
 import '../models/post_model.dart';
 import '../services/post_service.dart';
 import '../services/storage_service.dart';
+import '../services/verification_service.dart';
+import '../services/notification_service.dart';
 import 'edit_post_screen.dart';
+import 'verification_requests_screen.dart';
 
 class PostDetailScreen extends StatefulWidget {
   final PostModel post;
@@ -20,16 +25,38 @@ class PostDetailScreen extends StatefulWidget {
 class _PostDetailScreenState extends State<PostDetailScreen> {
   final _postService = PostService();
   final _imageService = ImageService();
+  final _verificationService = VerificationService();
   late PostModel _post;
+
+  // Verification state
+  VerificationRequest? _myVerification;
+  bool _loadingVerification = true;
 
   @override
   void initState() {
     super.initState();
     _post = widget.post;
+    _loadMyVerification();
   }
 
   bool get _isOwner =>
       FirebaseAuth.instance.currentUser?.uid == _post.userId;
+
+
+
+  Future<void> _loadMyVerification() async {
+    if (_post.useVerification && !_isOwner && _post.id != null) {
+      final req = await _verificationService.getMyRequest(_post.id!);
+      if (mounted) {
+        setState(() {
+          _myVerification = req;
+          _loadingVerification = false;
+        });
+      }
+    } else {
+      setState(() => _loadingVerification = false);
+    }
+  }
 
   String _formatTimestamp(Timestamp? timestamp) {
     if (timestamp == null) return '-';
@@ -49,9 +76,7 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Update Status'),
-        content: Text(
-          'Change status to "$newStatus"?',
-        ),
+        content: Text('Change status to "$newStatus"?'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -88,6 +113,8 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
           social: _post.social,
           type: _post.type,
           userId: _post.userId,
+          useVerification: _post.useVerification,
+          verificationQuestion: _post.verificationQuestion,
           createdAt: _post.createdAt,
           updatedAt: _post.updatedAt,
         );
@@ -138,7 +165,6 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
     if (confirmed != true) return;
 
     try {
-      // Delete local image file if exists
       if (_post.imagePath != null && _post.imagePath!.isNotEmpty) {
         await _imageService.deleteImage(_post.imagePath!);
       }
@@ -175,7 +201,6 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
       ),
     );
 
-    // Refresh post data if edited
     if (result == true && mounted) {
       try {
         final doc = await _postService.getPostById(_post.id!);
@@ -189,6 +214,119 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
         }
       } catch (_) {}
     }
+  }
+
+  /// Show verification question dialog and submit answer
+  void _showVerificationDialog() {
+    final answerController = TextEditingController();
+
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Contact Verification'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'The owner has set a verification question:',
+              style: TextStyle(fontSize: 13, color: Colors.grey[600]),
+            ),
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.indigo.withAlpha(15),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: Colors.indigo.withAlpha(40)),
+              ),
+              child: Text(
+                _post.verificationQuestion ?? '',
+                style: const TextStyle(
+                  fontWeight: FontWeight.w600,
+                  fontSize: 14,
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: answerController,
+              maxLines: 2,
+              decoration: InputDecoration(
+                labelText: 'Your Answer',
+                hintText: 'Type your answer here...',
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(8),
+                ),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () async {
+              if (answerController.text.trim().isEmpty) return;
+              Navigator.pop(context);
+              await _submitVerification(answerController.text.trim());
+            },
+            child: const Text('Submit'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _submitVerification(String answer) async {
+    try {
+      await _verificationService.submitRequest(_post.id!, answer);
+
+      // Send notification to post owner (via Firestore listener on their side)
+      // We trigger a local notification for confirmation
+      await NotificationService.createNotification(
+        id: DateTime.now().millisecondsSinceEpoch.remainder(100000),
+        title: 'Verification Submitted',
+        body: 'Your verification answer for "${_post.item}" has been sent. '
+            'Waiting for the owner to review.',
+      );
+
+      await _loadMyVerification();
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Verification request sent! Waiting for approval.'),
+            backgroundColor: Colors.green,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('$e'),
+            backgroundColor: Colors.red[700],
+          ),
+        );
+      }
+    }
+  }
+
+  /// Owner views verification requests
+  void _openVerificationRequests() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => VerificationRequestsScreen(
+          postId: _post.id!,
+          postItem: _post.item,
+        ),
+      ),
+    );
   }
 
   /// Build image widget from local file path
@@ -220,6 +358,239 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
         ),
       ),
     );
+  }
+
+  /// Build mini map showing the location
+  Widget _buildMiniMap() {
+    if (_post.latitude == null || _post.longitude == null) {
+      return const SizedBox.shrink();
+    }
+
+    final loc = LatLng(_post.latitude!, _post.longitude!);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SizedBox(height: 8),
+        Text(
+          'Location on Map',
+          style: TextStyle(
+            fontWeight: FontWeight.w600,
+            fontSize: 14,
+            color: Colors.grey[700],
+          ),
+        ),
+        const SizedBox(height: 8),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(12),
+          child: SizedBox(
+            height: 180,
+            child: FlutterMap(
+              options: MapOptions(
+                initialCenter: loc,
+                initialZoom: 16.0,
+                interactionOptions: const InteractionOptions(
+                  flags: InteractiveFlag.none,
+                ),
+              ),
+              children: [
+                TileLayer(
+                  urlTemplate:
+                      'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                  userAgentPackageName:
+                      'com.example.lost_and_found_flutter',
+                ),
+                MarkerLayer(
+                  markers: [
+                    Marker(
+                      point: loc,
+                      width: 40,
+                      height: 40,
+                      child: const Icon(
+                        Icons.location_pin,
+                        color: Colors.red,
+                        size: 40,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          '${_post.latitude!.toStringAsFixed(6)}, ${_post.longitude!.toStringAsFixed(6)}',
+          style: TextStyle(fontSize: 12, color: Colors.grey[500]),
+        ),
+      ],
+    );
+  }
+
+  /// Build contact / verification section
+  Widget _buildContactSection() {
+    // Owner always sees their own contact + verification requests link
+    if (_isOwner) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (_post.social != null && _post.social!.isNotEmpty)
+            _detailRow(Icons.contact_phone_outlined, 'Contact', _post.social!),
+          if (_post.useVerification)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: OutlinedButton.icon(
+                onPressed: _openVerificationRequests,
+                icon: const Icon(Icons.verified_user),
+                label: const Text('View Verification Requests'),
+              ),
+            ),
+        ],
+      );
+    }
+
+    // Non-owner: check verification
+    if (!_post.useVerification) {
+      // No verification needed - show contact directly
+      if (_post.social != null && _post.social!.isNotEmpty) {
+        return _detailRow(Icons.contact_phone_outlined, 'Contact', _post.social!);
+      }
+      return const SizedBox.shrink();
+    }
+
+    // Verification required
+    if (_loadingVerification) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 8),
+        child: LinearProgressIndicator(),
+      );
+    }
+
+    if (_myVerification == null) {
+      // No request yet - show Contact button
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: Colors.amber.withAlpha(25),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: Colors.amber.withAlpha(60)),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.lock, size: 18, color: Colors.amber),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Contact is protected. Answer a verification question to request access.',
+                      style: TextStyle(fontSize: 12, color: Colors.grey[700]),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                onPressed: _showVerificationDialog,
+                icon: const Icon(Icons.contact_phone),
+                label: const Text('Request Contact'),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    // Request exists - show status
+    if (_myVerification!.status == 'pending') {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: Colors.orange.withAlpha(20),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: const Row(
+            children: [
+              Icon(Icons.hourglass_empty, color: Colors.orange, size: 20),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Your verification request is pending. Waiting for the owner to review.',
+                  style: TextStyle(fontSize: 13),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (_myVerification!.status == 'declined') {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: Colors.red.withAlpha(20),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: const Row(
+            children: [
+              Icon(Icons.cancel, color: Colors.red, size: 20),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Your verification request was declined.',
+                  style: TextStyle(fontSize: 13),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    // Accepted - show contact!
+    if (_post.social != null && _post.social!.isNotEmpty) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: Colors.green.withAlpha(20),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: const Row(
+              children: [
+                Icon(Icons.check_circle, color: Colors.green, size: 20),
+                SizedBox(width: 8),
+                Text(
+                  'Verified! Contact info unlocked.',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.green,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 8),
+          _detailRow(Icons.contact_phone_outlined, 'Contact', _post.social!),
+        ],
+      );
+    }
+
+    return const SizedBox.shrink();
   }
 
   @override
@@ -317,6 +688,37 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
                         ),
                     ],
                   ),
+
+                  // Verification badge
+                  if (_post.useVerification) ...[
+                    const SizedBox(height: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.indigo.withAlpha(20),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.verified_user,
+                              size: 14, color: Colors.indigo),
+                          SizedBox(width: 4),
+                          Text(
+                            'Verification Required',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.indigo,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 16),
 
                   // Item name
@@ -345,9 +747,10 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
 
                   // Reporter info
                   _detailRow(Icons.person_outline, 'Reported by', _post.name),
-                  if (_post.social != null && _post.social!.isNotEmpty)
-                    _detailRow(
-                        Icons.contact_phone_outlined, 'Contact', _post.social!),
+
+                  // Contact section (with verification logic)
+                  _buildContactSection(),
+
                   _detailRow(Icons.calendar_today, 'Date/Time',
                       _formatDateTime(_post.dateTime)),
 
@@ -357,12 +760,8 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
                     _detailRow(Icons.location_on_outlined, 'Location',
                         _post.locationDescription!),
 
-                  if (_post.latitude != null && _post.longitude != null)
-                    _detailRow(
-                      Icons.my_location,
-                      'GPS',
-                      '${_post.latitude!.toStringAsFixed(6)}, ${_post.longitude!.toStringAsFixed(6)}',
-                    ),
+                  // Inline map
+                  _buildMiniMap(),
 
                   const SizedBox(height: 8),
                   const Divider(),

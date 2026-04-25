@@ -14,6 +14,8 @@ class PostModel {
   final String? social;
   final String type; // 'lost' or 'found'
   final String userId;
+  final bool useVerification; // Whether contact requires verification
+  final String? verificationQuestion; // Question to ask for verification
   final Timestamp? createdAt;
   final Timestamp? updatedAt;
 
@@ -31,6 +33,8 @@ class PostModel {
     this.social,
     required this.type,
     required this.userId,
+    this.useVerification = false,
+    this.verificationQuestion,
     this.createdAt,
     this.updatedAt,
   });
@@ -53,6 +57,8 @@ class PostModel {
       social: map['social'],
       type: map['type'] ?? 'lost',
       userId: map['userId'] ?? '',
+      useVerification: map['useVerification'] ?? false,
+      verificationQuestion: map['verificationQuestion'],
       createdAt: map['createdAt'],
       updatedAt: map['updatedAt'],
     );
@@ -73,6 +79,8 @@ class PostModel {
       'social': social,
       'type': type,
       'userId': userId,
+      'useVerification': useVerification,
+      'verificationQuestion': verificationQuestion,
       'createdAt': FieldValue.serverTimestamp(),
       'updatedAt': FieldValue.serverTimestamp(),
     };
@@ -92,6 +100,8 @@ class PostModel {
       'name': name,
       'social': social,
       'type': type,
+      'useVerification': useVerification,
+      'verificationQuestion': verificationQuestion,
       'updatedAt': FieldValue.serverTimestamp(),
     };
   }

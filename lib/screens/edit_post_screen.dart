@@ -2,11 +2,13 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
+import 'package:latlong2/latlong.dart';
 import '../models/post_model.dart';
 import '../services/post_service.dart';
 import '../services/storage_service.dart';
-import '../services/location_service.dart';
+
 import '../widgets/custom_text_field.dart';
+import 'map_picker_screen.dart';
 
 class EditPostScreen extends StatefulWidget {
   final PostModel post;
@@ -25,10 +27,11 @@ class _EditPostScreenState extends State<EditPostScreen> {
   late final TextEditingController _socialController;
   late final TextEditingController _locationDescController;
   late final TextEditingController _dateTimeController;
+  late final TextEditingController _verificationQuestionController;
 
   final _postService = PostService();
   final _imageService = ImageService();
-  final _locationService = LocationService();
+
 
   File? _imageFile;
   String? _existingImagePath;
@@ -36,8 +39,8 @@ class _EditPostScreenState extends State<EditPostScreen> {
   double? _longitude;
   late DateTime _selectedDateTime;
   bool _isLoading = false;
-  bool _isFetchingLocation = false;
   bool _removeImage = false;
+  late bool _useVerification;
 
   @override
   void initState() {
@@ -56,6 +59,9 @@ class _EditPostScreenState extends State<EditPostScreen> {
     _existingImagePath = p.imagePath;
     _latitude = p.latitude;
     _longitude = p.longitude;
+    _useVerification = p.useVerification;
+    _verificationQuestionController =
+        TextEditingController(text: p.verificationQuestion ?? '');
   }
 
   @override
@@ -66,6 +72,7 @@ class _EditPostScreenState extends State<EditPostScreen> {
     _socialController.dispose();
     _locationDescController.dispose();
     _dateTimeController.dispose();
+    _verificationQuestionController.dispose();
     super.dispose();
   }
 
@@ -154,41 +161,28 @@ class _EditPostScreenState extends State<EditPostScreen> {
     });
   }
 
-  Future<void> _fetchLocation() async {
-    setState(() => _isFetchingLocation = true);
-    try {
-      final position = await _locationService.getCurrentLocation();
+  Future<void> _openMapPicker() async {
+    final result = await Navigator.push<LatLng>(
+      context,
+      MaterialPageRoute(
+        builder: (context) => MapPickerScreen(
+          initialLatitude: _latitude,
+          initialLongitude: _longitude,
+        ),
+      ),
+    );
+
+    if (result != null) {
       setState(() {
-        _latitude = position.latitude;
-        _longitude = position.longitude;
+        _latitude = result.latitude;
+        _longitude = result.longitude;
       });
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'Location: ${position.latitude.toStringAsFixed(6)}, ${position.longitude.toStringAsFixed(6)}',
-            ),
-            backgroundColor: Colors.green,
-          ),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to get location: $e'),
-            backgroundColor: Colors.red[700],
-          ),
-        );
-      }
     }
-    if (mounted) setState(() => _isFetchingLocation = false);
   }
 
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
 
-    // If Found type, location is required
     if (widget.post.type == 'found' && _latitude == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -199,10 +193,19 @@ class _EditPostScreenState extends State<EditPostScreen> {
       return;
     }
 
+    if (_useVerification && _verificationQuestionController.text.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please enter a verification question.'),
+          backgroundColor: Colors.orange,
+        ),
+      );
+      return;
+    }
+
     setState(() => _isLoading = true);
 
     try {
-      // Handle image changes
       String? imagePath = _existingImagePath;
 
       if (_removeImage && _existingImagePath != null) {
@@ -211,7 +214,6 @@ class _EditPostScreenState extends State<EditPostScreen> {
       }
 
       if (_imageFile != null) {
-        // Delete old image if exists
         if (_existingImagePath != null) {
           await _imageService.deleteImage(_existingImagePath!);
         }
@@ -236,6 +238,10 @@ class _EditPostScreenState extends State<EditPostScreen> {
             : _socialController.text.trim(),
         type: widget.post.type,
         userId: widget.post.userId,
+        useVerification: _useVerification,
+        verificationQuestion: _useVerification
+            ? _verificationQuestionController.text.trim()
+            : null,
       );
 
       await _postService.updatePost(widget.post.id!, updatedPost);
@@ -247,7 +253,7 @@ class _EditPostScreenState extends State<EditPostScreen> {
             backgroundColor: Colors.green,
           ),
         );
-        Navigator.pop(context, true); // Return true to signal update
+        Navigator.pop(context, true);
       }
     } catch (e) {
       if (mounted) {
@@ -263,7 +269,6 @@ class _EditPostScreenState extends State<EditPostScreen> {
     if (mounted) setState(() => _isLoading = false);
   }
 
-  /// Check if existing image file exists on disk
   bool get _hasExistingImage {
     if (_existingImagePath == null || _removeImage) return false;
     return File(_existingImagePath!).existsSync();
@@ -378,54 +383,77 @@ class _EditPostScreenState extends State<EditPostScreen> {
                     ),
                     const SizedBox(height: 14),
 
-                    // GPS location
-                    Row(
-                      children: [
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            onPressed:
-                                _isFetchingLocation ? null : _fetchLocation,
-                            icon: _isFetchingLocation
-                                ? const SizedBox(
-                                    width: 18,
-                                    height: 18,
-                                    child: CircularProgressIndicator(
-                                        strokeWidth: 2),
-                                  )
-                                : const Icon(Icons.my_location),
-                            label: Text(
-                              _latitude != null
-                                  ? 'GPS: ${_latitude!.toStringAsFixed(4)}, ${_longitude!.toStringAsFixed(4)}'
-                                  : 'Get GPS Location${isFound ? ' *' : ''}',
-                            ),
-                          ),
-                        ),
-                        if (_latitude != null) ...[
-                          const SizedBox(width: 8),
-                          IconButton(
-                            icon: const Icon(Icons.clear, color: Colors.red),
-                            onPressed: () {
-                              setState(() {
-                                _latitude = null;
-                                _longitude = null;
-                              });
-                            },
-                          ),
-                        ],
-                      ],
+                    // Map picker button
+                    OutlinedButton.icon(
+                      onPressed: _openMapPicker,
+                      icon: const Icon(Icons.map),
+                      label: Text(
+                        _latitude != null
+                            ? 'Location: ${_latitude!.toStringAsFixed(4)}, ${_longitude!.toStringAsFixed(4)}'
+                            : 'Pick Location on Map${isFound ? ' *' : ''}',
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                      ),
                     ),
-                    if (isFound)
+                    if (_latitude != null)
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton(
+                          onPressed: () {
+                            setState(() {
+                              _latitude = null;
+                              _longitude = null;
+                            });
+                          },
+                          child: const Text('Clear location',
+                              style: TextStyle(color: Colors.red)),
+                        ),
+                      ),
+                    if (isFound && _latitude == null)
                       Padding(
                         padding: const EdgeInsets.only(top: 4),
                         child: Text(
-                          '* GPS location is required for Found items',
+                          '* Location is required for Found items',
                           style: TextStyle(
                             color: Colors.orange[700],
                             fontSize: 12,
                           ),
                         ),
                       ),
-                    const SizedBox(height: 28),
+                    const SizedBox(height: 18),
+
+                    // === Verification Toggle ===
+                    const Divider(),
+                    SwitchListTile(
+                      title: const Text('Use Contact Verification'),
+                      subtitle: const Text(
+                        'Protect your contact. Others must answer a question before seeing it.',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                      value: _useVerification,
+                      onChanged: (val) =>
+                          setState(() => _useVerification = val),
+                      contentPadding: EdgeInsets.zero,
+                    ),
+                    if (_useVerification) ...[
+                      const SizedBox(height: 8),
+                      CustomTextField(
+                        controller: _verificationQuestionController,
+                        label: 'Verification Question *',
+                        prefixIcon: Icons.help_outline,
+                        hint: 'e.g. What name is on the ID card?',
+                        maxLines: 2,
+                        validator: (v) {
+                          if (_useVerification &&
+                              (v == null || v.trim().isEmpty)) {
+                            return 'Verification question is required';
+                          }
+                          return null;
+                        },
+                      ),
+                    ],
+                    const SizedBox(height: 24),
 
                     SizedBox(
                       height: 50,

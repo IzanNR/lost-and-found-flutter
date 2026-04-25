@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../services/auth_service.dart';
 import '../services/post_service.dart';
+import '../services/notification_service.dart';
 import '../models/post_model.dart';
 import '../widgets/post_card.dart';
 import '../widgets/loading_widget.dart';
@@ -42,14 +44,116 @@ class _HomeWithNavState extends State<_HomeWithNav> {
   final _searchController = TextEditingController();
   String _searchQuery = '';
 
+  // Notification listeners
+  StreamSubscription? _ownerRequestsSub;
+  StreamSubscription? _myRequestsSub;
+  final Set<String> _notifiedRequestIds = {};
+  final Set<String> _notifiedStatusChanges = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _setupNotificationListeners();
+  }
+
   @override
   void dispose() {
     _searchController.dispose();
+    _ownerRequestsSub?.cancel();
+    _myRequestsSub?.cancel();
     super.dispose();
   }
 
+  /// Setup Firestore listeners for real-time notifications
+  void _setupNotificationListeners() {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return;
+
+    // 1. Listen for NEW verification requests on MY posts (as owner)
+    //    Query all posts where userId == me, then listen to verification_requests
+    _ownerRequestsSub = FirebaseFirestore.instance
+        .collectionGroup('verification_requests')
+        .where('status', isEqualTo: 'pending')
+        .snapshots()
+        .listen((snapshot) async {
+      for (final change in snapshot.docChanges) {
+        if (change.type == DocumentChangeType.added) {
+          final data = change.doc.data();
+          if (data == null) continue;
+
+          final requestId = change.doc.id;
+          // Skip if already notified
+          if (_notifiedRequestIds.contains(requestId)) continue;
+          _notifiedRequestIds.add(requestId);
+
+          // Check if this request is for one of MY posts
+          final postRef = change.doc.reference.parent.parent;
+          if (postRef == null) continue;
+          final postDoc = await postRef.get();
+          if (!postDoc.exists) continue;
+          final postData = postDoc.data();
+          if (postData == null || postData['userId'] != user.uid) continue;
+
+          // Don't notify myself
+          if (data['requesterId'] == user.uid) continue;
+
+          // Trigger notification
+          await NotificationService.createNotification(
+            id: requestId.hashCode,
+            title: '📩 New Verification Request',
+            body:
+                '${data['requesterEmail']} wants to contact you about "${postData['item']}"',
+          );
+        }
+      }
+    });
+
+    // 2. Listen for status changes on requests I SUBMITTED
+    _myRequestsSub = FirebaseFirestore.instance
+        .collectionGroup('verification_requests')
+        .where('requesterId', isEqualTo: user.uid)
+        .snapshots()
+        .listen((snapshot) async {
+      for (final change in snapshot.docChanges) {
+        if (change.type == DocumentChangeType.modified) {
+          final data = change.doc.data();
+          if (data == null) continue;
+
+          final requestId = change.doc.id;
+          final status = data['status'] as String?;
+          final key = '${requestId}_$status';
+
+          if (status == 'pending') continue;
+          if (_notifiedStatusChanges.contains(key)) continue;
+          _notifiedStatusChanges.add(key);
+
+          // Get post info
+          final postRef = change.doc.reference.parent.parent;
+          String itemName = 'an item';
+          if (postRef != null) {
+            final postDoc = await postRef.get();
+            if (postDoc.exists) {
+              final postData = postDoc.data();
+              itemName = postData?['item'] ?? itemName;
+            }
+          }
+
+          final isAccepted = status == 'accepted';
+          await NotificationService.createNotification(
+            id: requestId.hashCode + 1,
+            title: isAccepted
+                ? '✅ Verification Accepted!'
+                : '❌ Verification Declined',
+            body: isAccepted
+                ? 'Your request for "$itemName" was accepted. You can now see the contact info!'
+                : 'Your request for "$itemName" was declined.',
+          );
+        }
+      }
+    });
+  }
+
   void _logout() async {
-    // Show confirmation dialog
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -69,6 +173,8 @@ class _HomeWithNavState extends State<_HomeWithNav> {
     );
 
     if (confirmed == true) {
+      _ownerRequestsSub?.cancel();
+      _myRequestsSub?.cancel();
       await _authService.signOut();
       if (!mounted) return;
       Navigator.pushReplacementNamed(context, 'login');
@@ -160,12 +266,10 @@ class _HomeWithNavState extends State<_HomeWithNav> {
             child: StreamBuilder<QuerySnapshot>(
               stream: _postService.getPostsByType(type),
               builder: (context, snapshot) {
-                // Loading
                 if (snapshot.connectionState == ConnectionState.waiting) {
                   return const LoadingWidget(message: 'Loading posts...');
                 }
 
-                // Error
                 if (snapshot.hasError) {
                   return Center(
                     child: Text(
@@ -175,12 +279,10 @@ class _HomeWithNavState extends State<_HomeWithNav> {
                   );
                 }
 
-                // No data
                 if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
                   return _buildEmptyState();
                 }
 
-                // Parse posts
                 List<PostModel> posts = snapshot.data!.docs.map((doc) {
                   return PostModel.fromMap(
                     doc.data() as Map<String, dynamic>,
@@ -188,14 +290,12 @@ class _HomeWithNavState extends State<_HomeWithNav> {
                   );
                 }).toList();
 
-                // Apply search filter
                 if (_searchQuery.isNotEmpty) {
                   posts = posts
                       .where((post) => post.matchesSearch(_searchQuery))
                       .toList();
                 }
 
-                // Empty search result
                 if (posts.isEmpty) {
                   return Center(
                     child: Column(
@@ -231,13 +331,11 @@ class _HomeWithNavState extends State<_HomeWithNav> {
           ),
         ],
       ),
-      // FAB to add post
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _navigateToAddPost,
         icon: const Icon(Icons.add),
         label: const Text('Add Post'),
       ),
-      // Bottom navigation
       bottomNavigationBar: BottomNavigationBar(
         currentIndex: _currentIndex,
         onTap: (index) => setState(() {
