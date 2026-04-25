@@ -1,0 +1,86 @@
+{
+  "project_info": {
+    "project_number": "123793845641",
+    "project_id": "fir-crud-basics-81d56",
+    "storage_bucket": "fir-crud-basics-81d56.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:123793845641:android:e3fe048162fff1eba88558",
+        "android_client_info": {
+          "package_name": "com.example.auth_crud_tugas"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDRN4YN0Ntyxv9Gwfsc5bJOeSqnLOlSiuQ"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:123793845641:android:9164f72a487a4df8a88558",
+        "android_client_info": {
+          "package_name": "com.example.firebase_auth_tugas"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDRN4YN0Ntyxv9Gwfsc5bJOeSqnLOlSiuQ"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:123793845641:android:17182bb352f22743a88558",
+        "android_client_info": {
+          "package_name": "com.example.firebase_tugas"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDRN4YN0Ntyxv9Gwfsc5bJOeSqnLOlSiuQ"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:123793845641:android:0804f3d0bace7c58a88558",
+        "android_client_info": {
+          "package_name": "com.example.lost_and_found_flutter"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDRN4YN0Ntyxv9Gwfsc5bJOeSqnLOlSiuQ"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
