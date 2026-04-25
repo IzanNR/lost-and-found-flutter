@@ -217,13 +217,13 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
   }
 
   /// Show verification question dialog and submit answer
-  void _showVerificationDialog() {
-    final answerController = TextEditingController();
+  void _showVerificationDialog({String? initialAnswer, bool isEdit = false}) {
+    final answerController = TextEditingController(text: initialAnswer);
 
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Contact Verification'),
+        title: Text(isEdit ? 'Edit Verification' : 'Contact Verification'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -272,25 +272,66 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
             onPressed: () async {
               if (answerController.text.trim().isEmpty) return;
               Navigator.pop(context);
-              await _submitVerification(answerController.text.trim());
+              await _submitVerification(answerController.text.trim(), isEdit: isEdit);
             },
-            child: const Text('Submit'),
+            child: Text(isEdit ? 'Save Changes' : 'Submit'),
           ),
         ],
       ),
     );
   }
 
-  Future<void> _submitVerification(String answer) async {
+  Future<void> _cancelMyRequest() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Cancel Request'),
+        content: const Text('Are you sure you want to cancel your verification request?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('No'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Cancel Request'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true) return;
+
     try {
-      await _verificationService.submitRequest(_post.id!, answer);
+      await _verificationService.cancelRequest(_post.id!, _myVerification!.id!);
+      await _loadMyVerification();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Verification request cancelled.'),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to cancel: $e'), backgroundColor: Colors.red[700]),
+        );
+      }
+    }
+  }
+
+  Future<void> _submitVerification(String answer, {bool isEdit = false}) async {
+    try {
+      await _verificationService.submitRequest(_post.id!, answer, isEdit: isEdit);
 
       // Send notification to post owner (via Firestore listener on their side)
       // We trigger a local notification for confirmation
       await NotificationService.createNotification(
         id: DateTime.now().millisecondsSinceEpoch.remainder(100000),
-        title: 'Verification Submitted',
-        body: 'Your verification answer for "${_post.item}" has been sent. '
+        title: isEdit ? 'Verification Updated' : 'Verification Submitted',
+        body: 'Your verification answer for "${_post.item}" has been ${isEdit ? 'updated' : 'sent'}. '
             'Waiting for the owner to review.',
       );
 
@@ -524,15 +565,45 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
             color: Colors.orange.withAlpha(20),
             borderRadius: BorderRadius.circular(8),
           ),
-          child: const Row(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(Icons.hourglass_empty, color: Colors.orange, size: 20),
-              SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  'Your verification request is pending. Waiting for the owner to review.',
-                  style: TextStyle(fontSize: 13),
-                ),
+              const Row(
+                children: [
+                  Icon(Icons.hourglass_empty, color: Colors.orange, size: 20),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Your verification request is pending. Waiting for the owner to review.',
+                      style: TextStyle(fontSize: 13),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  TextButton(
+                    onPressed: _cancelMyRequest,
+                    style: TextButton.styleFrom(
+                      foregroundColor: Colors.red,
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    child: const Text('Cancel Request'),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton.tonal(
+                    onPressed: () => _showVerificationDialog(
+                      initialAnswer: _myVerification!.answer,
+                      isEdit: true,
+                    ),
+                    style: FilledButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    child: const Text('Edit Answer'),
+                  ),
+                ],
               ),
             ],
           ),
@@ -549,14 +620,28 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
             color: Colors.red.withAlpha(20),
             borderRadius: BorderRadius.circular(8),
           ),
-          child: const Row(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(Icons.cancel, color: Colors.red, size: 20),
-              SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  'Your verification request was declined.',
-                  style: TextStyle(fontSize: 13),
+              const Row(
+                children: [
+                  Icon(Icons.cancel, color: Colors.red, size: 20),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Your verification request was declined.',
+                      style: TextStyle(fontSize: 13),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: () => _showVerificationDialog(),
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('Try Again'),
                 ),
               ),
             ],

@@ -54,11 +54,10 @@ class VerificationRequest {
 class VerificationService {
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
 
-  /// Submit a verification request (anti-spam: 1 per user per post)
-  Future<void> submitRequest(String postId, String answer) async {
+  /// Submit or Update a verification request
+  Future<void> submitRequest(String postId, String answer, {bool isEdit = false}) async {
     final user = FirebaseAuth.instance.currentUser!;
 
-    // Check if user already has a request for this post (anti-spam)
     final existing = await _firestore
         .collection('posts')
         .doc(postId)
@@ -67,7 +66,28 @@ class VerificationService {
         .get();
 
     if (existing.docs.isNotEmpty) {
-      throw Exception('You have already submitted a verification request for this post.');
+      final docId = existing.docs.first.id;
+      final status = existing.docs.first.data()['status'] as String?;
+      
+      if (!isEdit && status == 'pending') {
+        throw Exception('You already have a pending verification request.');
+      }
+      if (status == 'accepted') {
+        throw Exception('Your request is already accepted.');
+      }
+
+      // If isEdit == true OR status == 'declined', we just update the existing doc
+      await _firestore
+          .collection('posts')
+          .doc(postId)
+          .collection('verification_requests')
+          .doc(docId)
+          .update({
+        'answer': answer,
+        'status': 'pending',
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+      return;
     }
 
     final request = VerificationRequest(
@@ -83,6 +103,16 @@ class VerificationService {
         .doc(postId)
         .collection('verification_requests')
         .add(request.toMap());
+  }
+
+  /// Cancel (delete) a pending request
+  Future<void> cancelRequest(String postId, String requestId) async {
+    await _firestore
+        .collection('posts')
+        .doc(postId)
+        .collection('verification_requests')
+        .doc(requestId)
+        .delete();
   }
 
   /// Get all verification requests for a post (owner view)
