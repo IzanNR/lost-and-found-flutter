@@ -34,7 +34,8 @@ class CustomTextField extends StatelessWidget {
       controller: controller,
       obscureText: obscureText,
       maxLines: maxLines,
-      keyboardType: keyboardType,
+      keyboardType: maxLines > 1 ? TextInputType.multiline : keyboardType,
+      textInputAction: maxLines > 1 ? TextInputAction.newline : null,
       readOnly: readOnly,
       onTap: onTap,
       decoration: InputDecoration(

@@ -33,7 +33,10 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
   @override
   void initState() {
     super.initState();
-    if (widget.initialLatitude != null && widget.initialLongitude != null) {
+    if (widget.initialLatitude != null &&
+        widget.initialLongitude != null &&
+        widget.initialLatitude!.isFinite &&
+        widget.initialLongitude!.isFinite) {
       _selectedLocation = LatLng(
         widget.initialLatitude!,
         widget.initialLongitude!,
@@ -48,6 +51,9 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
     setState(() => _isLoadingCurrentLocation = true);
     try {
       final position = await _locationService.getCurrentLocation();
+      if (!position.latitude.isFinite || !position.longitude.isFinite) {
+        throw Exception('GPS returned invalid coordinates (NaN). Please set a location in emulator settings.');
+      }
       final loc = LatLng(position.latitude, position.longitude);
       setState(() {
         _selectedLocation = loc;
@@ -113,8 +119,14 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
             ),
             children: [
               TileLayer(
-                urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                urlTemplate: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',
+                subdomains: const ['a', 'b', 'c', 'd'],
                 userAgentPackageName: 'com.example.lost_and_found_flutter',
+                tileProvider: NetworkTileProvider(
+                  headers: {
+                    'User-Agent': 'lost_and_found_flutter/1.0 (Flutter; Android)',
+                  },
+                ),
               ),
               if (_selectedLocation != null)
                 MarkerLayer(

@@ -362,7 +362,8 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
 
   /// Build mini map showing the location
   Widget _buildMiniMap() {
-    if (_post.latitude == null || _post.longitude == null) {
+    if (_post.latitude == null || _post.longitude == null || 
+        !_post.latitude!.isFinite || !_post.longitude!.isFinite) {
       return const SizedBox.shrink();
     }
 
@@ -396,9 +397,15 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
               children: [
                 TileLayer(
                   urlTemplate:
-                      'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                      'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',
+                  subdomains: const ['a', 'b', 'c', 'd'],
                   userAgentPackageName:
                       'com.example.lost_and_found_flutter',
+                  tileProvider: NetworkTileProvider(
+                    headers: {
+                      'User-Agent': 'lost_and_found_flutter/1.0 (Flutter; Android)',
+                    },
+                  ),
                 ),
                 MarkerLayer(
                   markers: [
