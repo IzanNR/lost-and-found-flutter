@@ -70,40 +70,50 @@ class _HomeWithNavState extends State<_HomeWithNav> {
     if (user == null) return;
 
     // 1. Listen for NEW verification requests on MY posts (as owner)
-    //    Query all posts where userId == me, then listen to verification_requests
     _ownerRequestsSub = FirebaseFirestore.instance
         .collectionGroup('verification_requests')
         .where('status', isEqualTo: 'pending')
         .snapshots()
-        .listen((snapshot) async {
+        .listen((snapshot) {
       for (final change in snapshot.docChanges) {
         if (change.type == DocumentChangeType.added) {
           final data = change.doc.data();
           if (data == null) continue;
 
           final requestId = change.doc.id;
-          // Skip if already notified
           if (_notifiedRequestIds.contains(requestId)) continue;
           _notifiedRequestIds.add(requestId);
 
-          // Check if this request is for one of MY posts
+          // Skip historical spam: only notify if created in the last 2 minutes
+          final createdAt = data['createdAt'] as Timestamp?;
+          if (createdAt != null) {
+            final diff = DateTime.now().difference(createdAt.toDate());
+            if (diff.inMinutes > 2) continue; 
+          }
+
           final postRef = change.doc.reference.parent.parent;
           if (postRef == null) continue;
-          final postDoc = await postRef.get();
-          if (!postDoc.exists) continue;
-          final postData = postDoc.data();
-          if (postData == null || postData['userId'] != user.uid) continue;
-
+          
           // Don't notify myself
           if (data['requesterId'] == user.uid) continue;
 
-          // Trigger notification
-          await NotificationService.createNotification(
-            id: requestId.hashCode,
-            title: '📩 New Verification Request',
-            body:
-                '${data['requesterEmail']} wants to contact you about "${postData['item']}"',
-          );
+          // Non-blocking fetch for post info
+          postRef.get().then((postDoc) {
+            if (!postDoc.exists) return;
+            final postData = postDoc.data() as Map<String, dynamic>?;
+            if (postData == null || postData['userId'] != user.uid) return;
+
+            NotificationService.createNotification(
+              id: requestId.hashCode,
+              title: '📩 New Verification Request',
+              body: '${data['requesterEmail']} requested access to "${postData['item']}"',
+              payload: {
+                'route': 'verification_requests',
+                'postId': postRef.id,
+                'postItem': postData['item'].toString(),
+              },
+            );
+          });
         }
       }
     });
@@ -113,9 +123,10 @@ class _HomeWithNavState extends State<_HomeWithNav> {
         .collectionGroup('verification_requests')
         .where('requesterId', isEqualTo: user.uid)
         .snapshots()
-        .listen((snapshot) async {
+        .listen((snapshot) {
       for (final change in snapshot.docChanges) {
-        if (change.type == DocumentChangeType.modified) {
+        // We notify on both added (if it was accepted/declined while app was closed) and modified
+        if (change.type == DocumentChangeType.added || change.type == DocumentChangeType.modified) {
           final data = change.doc.data();
           if (data == null) continue;
 
@@ -123,31 +134,40 @@ class _HomeWithNavState extends State<_HomeWithNav> {
           final status = data['status'] as String?;
           final key = '${requestId}_$status';
 
-          if (status == 'pending') continue;
+          if (status == 'pending') continue; // Don't notify for pending
           if (_notifiedStatusChanges.contains(key)) continue;
           _notifiedStatusChanges.add(key);
 
-          // Get post info
-          final postRef = change.doc.reference.parent.parent;
-          String itemName = 'an item';
-          if (postRef != null) {
-            final postDoc = await postRef.get();
-            if (postDoc.exists) {
-              final postData = postDoc.data();
-              itemName = postData?['item'] ?? itemName;
-            }
+          // Skip historical spam: only notify if updated in the last 2 minutes
+          final updatedAt = data['updatedAt'] as Timestamp?;
+          if (updatedAt != null) {
+            final diff = DateTime.now().difference(updatedAt.toDate());
+            if (diff.inMinutes > 2) continue;
           }
 
-          final isAccepted = status == 'accepted';
-          await NotificationService.createNotification(
-            id: requestId.hashCode + 1,
-            title: isAccepted
-                ? '✅ Verification Accepted!'
-                : '❌ Verification Declined',
-            body: isAccepted
-                ? 'Your request for "$itemName" was accepted. You can now see the contact info!'
-                : 'Your request for "$itemName" was declined.',
-          );
+          final postRef = change.doc.reference.parent.parent;
+          
+          postRef?.get().then((postDoc) {
+            String itemName = 'an item';
+            if (postDoc.exists) {
+              itemName = (postDoc.data() as Map<String, dynamic>?)?['item'] ?? itemName;
+            }
+
+            final isAccepted = status == 'accepted';
+            NotificationService.createNotification(
+              id: requestId.hashCode + 1,
+              title: isAccepted
+                  ? '✅ Verification Accepted!'
+                  : '❌ Verification Declined',
+              body: isAccepted
+                  ? 'Your request for "$itemName" was accepted. You can now see the contact info!'
+                  : 'Your request for "$itemName" was declined.',
+              payload: {
+                'route': 'post_detail',
+                'postId': postRef.id,
+              },
+            );
+          });
         }
       }
     });
