@@ -360,9 +360,11 @@ class _EditPostScreenState extends State<EditPostScreen> {
 
                     CustomTextField(
                       controller: _socialController,
-                      label: 'Contact (Phone/WA/IG/Email)',
+                      label: 'Contact (Phone/WA/IG/Email) *',
                       prefixIcon: Icons.contact_phone_outlined,
-                      hint: 'Optional',
+                      validator: (v) => (v == null || v.trim().isEmpty)
+                          ? 'Contact info is required'
+                          : null,
                     ),
                     const SizedBox(height: 14),
 
@@ -377,9 +379,12 @@ class _EditPostScreenState extends State<EditPostScreen> {
 
                     CustomTextField(
                       controller: _locationDescController,
-                      label: 'Location Description',
+                      label: 'Location Description *',
                       prefixIcon: Icons.location_on_outlined,
                       hint: 'e.g. Near library building',
+                      validator: (v) => (v == null || v.trim().isEmpty)
+                          ? 'Location description is required'
+                          : null,
                     ),
                     const SizedBox(height: 14),
 
